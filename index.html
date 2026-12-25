@@ -75,13 +75,14 @@
         .referral-banner p { font-size: 0.8rem; opacity: 0.9; margin-bottom: 12px; }
         .ref-box {
             display: flex; gap: 8px; background: rgba(255, 255, 255, 0.15); padding: 8px 12px;
-            border-radius: 10px; align-items: center; justify-content: space-between;
+            border-radius: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap;
         }
         .ref-code-txt { font-family: monospace; font-size: 1rem; font-weight: 800; letter-spacing: 1px; color: var(--accent); }
         .btn-copy-ref {
             background: var(--accent); color: #18181B; border: none; padding: 6px 12px;
             border-radius: 8px; font-weight: 700; font-size: 0.75rem; cursor: pointer; width: auto; margin: 0;
         }
+        .btn-whatsapp { background: #25D366; color: #FFFFFF; }
 
         .wd-push-banner {
             background: linear-gradient(135deg, #FEF3C7 0%, #FDE68A 100%);
@@ -134,16 +135,23 @@
         .task-desc { font-size: 0.88rem; color: var(--text-sec); line-height: 1.4; margin-bottom: 14px; }
         
         .task-code-box {
-            display: flex; align-items: center; justify-content: space-between;
-            background: #F4F4F5; padding: 8px 12px; border-radius: 10px; margin-bottom: 12px; border: 1px dashed #D4D4D8;
+            display: flex; align-items: center; justify-content: space-between; gap: 8px;
+            width: 100%; clear: both; position: relative;
+            background: #F4F4F5; padding: 8px 12px; border-radius: 10px; margin: 0 0 12px 0; border: 1px dashed #D4D4D8;
         }
-        .task-code-val { font-family: monospace; font-weight: 700; color: #18181B; font-size: 0.9rem; }
-        .btn-code-copy { background: #18181B; color: #FFF; border: none; padding: 5px 10px; font-size: 0.75rem; border-radius: 6px; cursor: pointer; width: auto; margin: 0; }
+        .task-code-val {
+            font-family: monospace; font-weight: 700; color: #18181B; font-size: 0.9rem;
+            flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; line-height: 1.4;
+        }
+        .btn-code-copy {
+            background: #18181B; color: #FFF; border: none; padding: 5px 10px; font-size: 0.75rem;
+            border-radius: 6px; cursor: pointer; width: auto; margin: 0; flex: 0 0 auto; white-space: nowrap; line-height: 1.4;
+        }
 
         .btn-guide-trigger {
             background: #F1F0FB; color: var(--primary); border: 1px solid #D8D2F8; border-radius: 10px;
             padding: 10px 14px; font-size: 0.85rem; font-weight: 700; cursor: pointer; width: 100%;
-            margin-bottom: 12px; display: flex; align-items: center; justify-content: center; gap: 6px; transition: all 0.2s;
+            margin: 0 0 12px 0; display: flex; align-items: center; justify-content: center; gap: 6px; transition: all 0.2s;
         }
         .btn-guide-trigger:active { background: #E8E5FA; transform: scale(0.98); }
 
@@ -217,7 +225,7 @@
         <!-- Area 2: Filter Chips -->
         <div id="filterSection" class="filter-scroll-container" style="display: none;">
             <div class="filter-chip active" id="filter_all" onclick="setTaskFilter('all')">⚡ All Offers</div>
-            <div class="filter-chip" id="filter_high" onclick="setTaskFilter('high')">🔥 Highest Payout (₹100+)</div>
+            <div class="filter-chip" id="filter_high" onclick="setTaskFilter('high')">🔥 Highest Payout</div>
             <div class="filter-chip" id="filter_easy" onclick="setTaskFilter('easy')">🎯 2-Min Easy Tasks</div>
         </div>
 
@@ -343,13 +351,59 @@
     window.currentTaskFilter = 'all';
 
     // --- UTILITIES ---
+    function escapeHtml(str) {
+        if (str === null || str === undefined) return '';
+        return String(str)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
+    // Escapes a value for safe use inside a single-quoted JS string within a double-quoted HTML attribute.
+    function toJsAttr(str) {
+        if (str === null || str === undefined) return '';
+        return escapeHtml(String(str).replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/\r?\n/g, '\\n'));
+    }
+    function getReferralLink() {
+        if (!currentUserProfile?.referral_code) return '';
+        return `${window.location.origin}${window.location.pathname}?ref=${encodeURIComponent(currentUserProfile.referral_code)}`;
+    }
+    // Extracts a numeric balance from common RPC return shapes (number, numeric string, row/array, or balance object).
+    function extractRpcBalance(data) {
+        if (Array.isArray(data)) return extractRpcBalance(data[0]);
+        if (data !== null && typeof data === 'object') {
+            for (const key of ['wallet_balance', 'balance', 'new_balance']) {
+                if (key in data) return extractRpcBalance(data[key]);
+            }
+            return NaN;
+        }
+        if (typeof data === 'number') return Number.isFinite(data) ? data : NaN;
+        if (typeof data === 'string' && data.trim() !== '') {
+            const n = Number(data);
+            return Number.isFinite(n) ? n : NaN;
+        }
+        return NaN;
+    }
     window.closeModal = function(modalId) { document.getElementById(modalId).style.display = 'none'; };
-    window.openLink = function(link) { window.open(link, '_blank'); };
+    window.openLink = function(link) {
+        if (typeof link !== 'string' || !/^https?:\/\//i.test(link.trim())) {
+            alert('Invalid link. Only http:// or https:// links are allowed.');
+            return;
+        }
+        try {
+            const url = new URL(link.trim());
+            if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new Error('Invalid protocol');
+            window.open(url.href, '_blank', 'noopener,noreferrer');
+        } catch (e) {
+            alert('Invalid link. Only http:// or https:// links are allowed.');
+        }
+    };
     function updateWalletUI(bal) { document.getElementById('walletChip').innerText = `Wallet: ₹${bal}`; }
 
     // --- MODAL TRIGGERS ---
-    window.openTaskGuide = function(idx) {
-        const t = window.activeTasksList[idx];
+    window.openTaskGuide = function(taskId) {
+        const t = (window.activeTasksList || []).find(task => String(task.id) === String(taskId));
         if (!t) return;
         document.getElementById('guideTaskTitle').innerText = t.title + ' - Tutorial';
         document.getElementById('guideTaskContent').innerText = t.detailed_guide || t.description || "1. App install karein.\n2. Register karein.\n3. Screenshot submit karein.";
@@ -389,10 +443,17 @@
 
     window.shareReferralLink = function() {
         if (!currentUserProfile?.referral_code) return;
-        const refUrl = `${window.location.origin}${window.location.pathname}?ref=${currentUserProfile.referral_code}`;
+        const refUrl = getReferralLink();
         navigator.clipboard.writeText(refUrl).then(() => {
-            alert(`Referral Link Copied:\n${refUrl}\n\nShare this with friends! You get ₹30 per friend.`);
+            alert(`Referral Link Copied:\n${refUrl}\n\nShare this with friends! Tumhe ₹20 + Dost ko ₹10 bonus (dost ke pehla task approve hone par).`);
         });
+    };
+
+    window.shareOnWhatsApp = function() {
+        if (!currentUserProfile?.referral_code) return;
+        const refUrl = getReferralLink();
+        const msg = `Bhai TaskWala try kar! Chhote-chhote tasks karke daily paise kamao. Mera referral link: ${refUrl} — pehla task complete karo, hume dono ko bonus milega! 🚀`;
+        window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank', 'noopener,noreferrer');
     };
 
     // --- DUPLICATE HASH LOGIC ---
@@ -484,26 +545,62 @@
             const isDone = window.userDoneTaskIds.has(t.id);
             return `
             <div class="task-card">
-                <span class="task-payout">₹${t.reward_amount}</span>
-                <div class="badge">${t.category}</div>
-                <div class="task-title">${t.title}</div>
-                <p class="task-desc">${t.description}</p>
+                <span class="task-payout">₹${escapeHtml(t.reward_amount)}</span>
+                <div class="badge">${escapeHtml(t.category)}</div>
+                <div class="task-title">${escapeHtml(t.title)}</div>
+                <p class="task-desc">${escapeHtml(t.description)}</p>
                 ${t.referral_code ? `
                 <div class="task-code-box">
-                    <span class="task-code-val">Code: <b>${t.referral_code}</b></span>
-                    <button class="btn-code-copy" id="btnC_${idx}" onclick="copyTaskCode('${t.referral_code}', 'btnC_${idx}')">📋 Copy</button>
+                    <span class="task-code-val">Code: <b>${escapeHtml(t.referral_code)}</b></span>
+                    <button class="btn-code-copy" id="btnC_${idx}" onclick="copyTaskCode('${toJsAttr(t.referral_code)}', 'btnC_${idx}')">📋 Copy</button>
                 </div>` : ''}
-                <button class="btn-guide-trigger" onclick="openTaskGuide(${idx})">📖 Kaise Karein? (Tutorial)</button>
+                <button class="btn-guide-trigger" onclick="openTaskGuide('${toJsAttr(t.id)}')">📖 Kaise Karein? (Tutorial)</button>
                 <div class="btn-group">
-                    <button class="btn-half btn-outline" onclick="openLink('${t.action_url}')">Open Link</button>
+                    <button class="btn-half btn-outline" onclick="openLink('${toJsAttr(t.action_url)}')">Open Link</button>
                     ${isDone 
                         ? `<button class="btn-half" disabled>Submitted ✅</button>`
-                        : `<button class="btn-half btn-action" onclick="openSubmitModal('${t.id}', '${t.title.replace(/'/g, "\\'")}')">Submit Proof</button>`
+                        : `<button class="btn-half btn-action" onclick="openSubmitModal('${toJsAttr(t.id)}', '${toJsAttr(t.title)}')">Submit Proof</button>`
                     }
                 </div>
             </div>`;
         }).join('');
     };
+
+    // --- BANNERS (REFERRAL + SMART WITHDRAWAL PUSH) ---
+    function renderBanners() {
+        const bannersEl = document.getElementById('dynamicBanners');
+        if (!bannersEl) return;
+        const isTasksView = document.getElementById('navTasks')?.classList.contains('active');
+        if (!isTasksView) { bannersEl.innerHTML = ''; return; }
+
+        let banners = '';
+        if (currentUserProfile?.referral_code) {
+            banners += `
+            <div class="referral-banner">
+                <h4>🎁 Invite Friends: Tumhe ₹20 + Dost ko ₹10 Extra Bonus</h4>
+                <p>Dono ko bonus milega jab dost ka pehla task approve hoga! (Pehla task approve hone ke baad unlock)</p>
+                <div class="ref-box">
+                    <div>
+                        <span style="font-size:0.75rem; font-weight:700; display:block;">Your Invite Code</span>
+                        <span class="ref-code-txt">${escapeHtml(currentUserProfile.referral_code)}</span>
+                    </div>
+                    <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                        <button class="btn-copy-ref" onclick="shareReferralLink()">Copy Link 🔗</button>
+                        <button class="btn-copy-ref btn-whatsapp" onclick="shareOnWhatsApp()">Share on WhatsApp</button>
+                    </div>
+                </div>
+            </div>`;
+        }
+        const bal = parseFloat(currentUserProfile?.wallet_balance || 0);
+        if (bal > 0 && bal < 50) {
+            banners += `
+            <div class="wd-push-banner">
+                <div class="wd-push-text">⚡ Withdrawal se sirf <b>₹${escapeHtml(50-bal)}</b> door ho!<br>1 aur task karo YA 1 dost ko refer karke abhi <b>₹50</b> cash out karo!</div>
+                <button class="btn-wd-target" onclick="window.scrollTo({top: 250, behavior: 'smooth'})">Do it 🚀</button>
+            </div>`;
+        }
+        bannersEl.innerHTML = banners;
+    }
 
     // --- LOAD TASKS MAIN LOGIC ---
     window.loadTasks = async function() {
@@ -512,30 +609,7 @@
         document.getElementById('sectionTitle').innerText = "Available Offers";
         document.getElementById('filterSection').style.display = 'flex';
         
-        let banners = '';
-        if (currentUserProfile?.referral_code) {
-            banners += `
-            <div class="referral-banner">
-                <h4>🎁 Invite Friends & Earn ₹30</h4>
-                <p>Dost ke pehla task approve hote hi aapko flat ₹30 direct wallet mein milenge!</p>
-                <div class="ref-box">
-                    <div>
-                        <span style="font-size:0.75rem; font-weight:700; display:block;">Your Invite Code</span>
-                        <span class="ref-code-txt">${currentUserProfile.referral_code}</span>
-                    </div>
-                    <button class="btn-copy-ref" onclick="shareReferralLink()">Copy Link 🔗</button>
-                </div>
-            </div>`;
-        }
-        const bal = parseFloat(currentUserProfile?.wallet_balance || 0);
-        if (bal > 0 && bal < 50) {
-            banners += `
-            <div class="wd-push-banner">
-                <div class="wd-push-text">⚡ Withdrawal se sirf <b>₹${50-bal}</b> door ho!<br>1 task karo aur instant <b>₹50</b> nikalo!</div>
-                <button class="btn-wd-target" onclick="window.scrollTo({top: 250, behavior: 'smooth'})">Do it 🚀</button>
-            </div>`;
-        }
-        document.getElementById('dynamicBanners').innerHTML = banners;
+        renderBanners();
         document.getElementById('dynamicContainer').innerHTML = "<p style='color: var(--text-sec);'>Loading offers...</p>";
 
         try {
@@ -555,6 +629,7 @@
 
     // --- SUBMISSIONS & STATUS ---
     window.submitProof = async function() {
+        if (!currentUserProfile) return alert("Please login first.");
         const fileInput = document.getElementById('proofImage');
         const proofText = document.getElementById('proofText').value.trim();
         const upi = document.getElementById('upiId').value.trim();
@@ -570,10 +645,11 @@
             if (upErr) throw upErr;
             
             const { data: urlData } = supabase.storage.from('proofs').getPublicUrl(fileName);
-            await supabase.from('submissions').insert([{
+            const { error: submitErr } = await supabase.from('submissions').insert([{
                 user_id: currentUserProfile.id, task_id: currentTaskId, proof_text: proofText,
                 screenshot_url: urlData.publicUrl, image_hash: currentImageHash, status: 'pending'
             }]);
+            if (submitErr) throw submitErr;
 
             if (currentImageHash) {
                 const hashes = JSON.parse(localStorage.getItem('used_proof_hashes') || '[]');
@@ -582,13 +658,15 @@
             await supabase.from('profiles').update({ upi_id: upi }).eq('id', currentUserProfile.id);
             currentUserProfile.upi_id = upi; localStorage.setItem('rem_upi', upi);
             
+            document.getElementById('proofText').value = '';
             alert("Proof submitted! Admin will review shortly.");
             closeModal('submitModal'); loadStatus();
         } catch (err) { alert("Error: " + err.message); } 
-        finally { btn.innerText = "Upload & Submit"; btn.disabled = false; fileInput.value = ''; }
+        finally { btn.innerText = "Upload & Submit Proof"; btn.disabled = false; fileInput.value = ''; }
     };
 
     window.loadStatus = async function() {
+        if (!currentUserProfile) return alert("Please login first.");
         document.getElementById('navTasks').classList.remove('active');
         document.getElementById('navStatus').classList.add('active');
         document.getElementById('filterSection').style.display = 'none';
@@ -603,34 +681,66 @@
 
             document.getElementById('dynamicContainer').innerHTML = subs.map(h => {
                 const d = new Date(h.created_at);
+                const statusText = h.status ? String(h.status) : 'unknown';
+                const statusClass = statusText.toLowerCase().replace(/[^a-z]/g, '');
                 return `
                 <div class="task-card">
                     <div style="display:flex; justify-content: space-between;">
-                        <b style="font-size:1.05rem; color:var(--text-main);">${h.tasks?.title || 'Task'}</b>
-                        <span class="status-badge status-${h.status.toLowerCase()}">${h.status}</span>
+                        <b style="font-size:1.05rem; color:var(--text-main);">${escapeHtml(h.tasks?.title || 'Task')}</b>
+                        <span class="status-badge status-${statusClass}">${escapeHtml(statusText)}</span>
                     </div>
                     <p style="font-size:0.8rem; margin-top:8px; color:var(--text-sec)">Date: ${d.getDate()}/${d.getMonth()+1}/${d.getFullYear()}</p>
-                    ${h.admin_comment ? `<p style="font-size:0.85rem; margin-top:8px; color:#DC2626; background:#FEE2E2; padding:8px; border-radius:8px;">Note: ${h.admin_comment}</p>` : ''}
+                    ${h.admin_comment ? `<p style="font-size:0.85rem; margin-top:8px; color:#DC2626; background:#FEE2E2; padding:8px; border-radius:8px;">Note: ${escapeHtml(h.admin_comment)}</p>` : ''}
                 </div>`;
             }).join('');
         } catch (e) { document.getElementById('dynamicContainer').innerHTML = "<p style='color:#EF4444;'>Failed to load status.</p>"; }
     };
 
     window.requestWithdraw = async function() {
+        if (!currentUserProfile) return alert("Please login first.");
         const amt = parseFloat(document.getElementById('wdAmount').value);
         const upi = document.getElementById('wdUpi').value.trim();
-        if (amt < 50) return alert("Min withdrawal ₹50");
-        if (!upi || amt > (currentUserProfile.wallet_balance || 0)) return alert("Invalid amount or UPI");
+        const bal = Number(currentUserProfile.wallet_balance) || 0;
+        if (!Number.isFinite(amt) || amt < 50) return alert("Min withdrawal ₹50");
+        if (!upi || amt > bal) return alert("Invalid amount or UPI");
         
         const btn = document.getElementById('btnWithdraw'); btn.innerText = "Processing..."; btn.disabled = true;
         try {
-            const newBal = (currentUserProfile.wallet_balance || 0) - amt;
-            await supabase.from('withdrawals').insert([{ user_id: currentUserProfile.id, amount: amt, upi_id: upi, status: 'pending' }]);
-            await supabase.from('profiles').update({ wallet_balance: newBal, upi_id: upi }).eq('id', currentUserProfile.id);
-            currentUserProfile.wallet_balance = newBal; updateWalletUI(newBal);
-            alert("Withdrawal Requested!"); closeModal('withdrawModal');
-        } catch (err) { alert("Error: " + err.message); } 
-        finally { btn.innerText = "Withdraw ⚡"; btn.disabled = false; }
+            const { data, error } = await supabase.rpc('request_withdrawal', {
+                p_user_id: currentUserProfile.id,
+                p_amount: amt,
+                p_upi_id: upi
+            });
+            if (error) {
+                alert("Withdrawal failed: " + error.message);
+                return;
+            }
+
+            const returnedBalance = extractRpcBalance(data);
+            if (Number.isFinite(returnedBalance)) {
+                currentUserProfile.wallet_balance = returnedBalance;
+            } else {
+                // No numeric balance in RPC response: re-sync from profiles so the UI stays accurate
+                console.warn('request_withdrawal returned no numeric balance:', data);
+                try {
+                    const { data: freshProfile } = await supabase.from('profiles').select('wallet_balance').eq('id', currentUserProfile.id).maybeSingle();
+                    const freshBalance = extractRpcBalance(freshProfile?.wallet_balance);
+                    if (Number.isFinite(freshBalance)) currentUserProfile.wallet_balance = freshBalance;
+                } catch (syncErr) { console.warn('Balance re-sync failed:', syncErr); }
+            }
+            currentUserProfile.upi_id = upi;
+            localStorage.setItem('rem_upi', upi);
+            updateWalletUI(currentUserProfile.wallet_balance || 0);
+            renderBanners();
+            alert("Withdrawal Requested!");
+            closeModal('withdrawModal');
+        } catch (err) {
+            alert("Withdrawal failed: " + (err?.message || err));
+        } finally {
+            const latestBal = Number(currentUserProfile?.wallet_balance) || 0;
+            btn.innerText = latestBal < 50 ? "Min Withdraw ₹50" : "Withdraw ⚡";
+            btn.disabled = latestBal < 50;
+        }
     };
 
     // --- LEGAL & PWA ---

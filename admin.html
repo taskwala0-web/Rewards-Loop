@@ -58,6 +58,14 @@
           <input type="url" id="taskUrl" placeholder="https://..." required class="w-full p-2.5 bg-zinc-50 border border-zinc-200 rounded-xl text-sm font-semibold focus:outline-none focus:border-[#7357D8]">
         </div>
         <div>
+          <label class="block text-xs font-bold text-zinc-600 mb-1">Referral Code (Optional)</label>
+          <input type="text" id="taskReferralCode" placeholder="e.g. ABC123 (optional)" class="w-full p-2.5 bg-zinc-50 border border-zinc-200 rounded-xl text-sm font-semibold focus:outline-none focus:border-[#7357D8]">
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-zinc-600 mb-1">Detailed Guide (Optional)</label>
+          <textarea id="taskGuide" rows="2" placeholder="Step-by-step guide... (optional)" class="w-full p-2.5 bg-zinc-50 border border-zinc-200 rounded-xl text-sm font-semibold focus:outline-none focus:border-[#7357D8]"></textarea>
+        </div>
+        <div>
           <label class="block text-xs font-bold text-zinc-600 mb-1">Reward Amount (₹)</label>
           <input type="number" id="taskReward" placeholder="e.g. 5" min="1" step="0.5" required class="w-full p-2.5 bg-zinc-50 border border-zinc-200 rounded-xl text-sm font-semibold focus:outline-none focus:border-[#7357D8]">
         </div>
@@ -99,29 +107,53 @@
 
     let currentAdmin = null;
 
+    function escapeHtml(str) {
+      if (str === null || str === undefined) return '';
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
     async function checkAdminAndLoad() {
-      const userId = localStorage.getItem('rem_user_id');
-      if (!userId) {
-        alert('Please login first on the user page!');
-        window.location.href = 'index.html';
-        return;
+      const statusEl = document.getElementById('admin-status');
+      try {
+        const userId = localStorage.getItem('rem_user_id');
+        if (!userId) {
+          alert('Please login first on the user page!');
+          window.location.href = 'index.html';
+          return;
+        }
+
+        statusEl.innerText = 'Verifying Admin...';
+        const { data: profile, error } = await supabase
+          .from('profiles')
+          .select('*')
+          .eq('id', userId)
+          .maybeSingle();
+
+        if (error) {
+          statusEl.innerText = 'Admin Check Error';
+          alert('Admin verification error: ' + error.message);
+          return;
+        }
+
+        if (!profile || !profile.is_admin) {
+          alert('Access Denied! You are not an admin.');
+          window.location.href = 'index.html';
+          return;
+        }
+
+        currentAdmin = profile;
+        statusEl.innerText = `Admin: ${profile.mobile}`;
+        refreshAll();
+      } catch (err) {
+        console.error(err);
+        statusEl.innerText = 'Admin Check Error';
+        alert('Admin verification failed: ' + (err?.message || err));
       }
-
-      const { data: profile, error } = await supabase
-        .from('profiles')
-        .select('*')
-        .eq('id', userId)
-        .maybeSingle();
-
-      if (error || !profile || !profile.is_admin) {
-        alert('Access Denied! You are not an admin.');
-        window.location.href = 'index.html';
-        return;
-      }
-
-      currentAdmin = profile;
-      document.getElementById('admin-status').innerText = `Admin: ${profile.mobile}`;
-      refreshAll();
     }
 
     window.refreshAll = function() {
@@ -140,6 +172,8 @@
       const category = document.getElementById('taskCategory').value;
       const description = document.getElementById('taskDesc').value.trim();
       const action_url = document.getElementById('taskUrl').value.trim();
+      const referral_code = document.getElementById('taskReferralCode').value.trim() || null;
+      const detailed_guide = document.getElementById('taskGuide').value.trim() || null;
       const reward_amount = parseFloat(document.getElementById('taskReward').value);
       const total_slots = parseInt(document.getElementById('taskSlots').value);
 
@@ -152,7 +186,9 @@
           reward_amount,
           total_slots,
           remaining_slots: total_slots,
-          is_active: true
+          is_active: true,
+          referral_code,
+          detailed_guide
         }]);
 
         if (error) throw error;
@@ -170,73 +206,81 @@
     // 2. LOAD PENDING SUBMISSIONS
     window.loadPendingSubmissions = async function() {
       const container = document.getElementById('submissions-list');
-      const { data: subs, error } = await supabase
-        .from('submissions')
-        .select(`
-          id,
-          proof_text,
-          screenshot_url,
-          created_at,
-          profiles (mobile, upi_id),
-          tasks (title, reward_amount)
-        `)
-        .eq('status', 'pending')
-        .order('created_at', { ascending: false });
+      try {
+        const { data: subs, error } = await supabase
+          .from('submissions')
+          .select(`
+            id,
+            proof_text,
+            screenshot_url,
+            created_at,
+            profiles (mobile, upi_id),
+            tasks (title, reward_amount)
+          `)
+          .eq('status', 'pending')
+          .order('created_at', { ascending: false });
 
-      if (error || !subs || subs.length === 0) {
-        container.innerHTML = `<p class="text-zinc-400 text-sm py-3">No pending submissions found. 🎉</p>`;
-        return;
-      }
+        if (error) throw error;
 
-      let html = `
-        <table class="w-full text-left border-collapse text-sm">
-          <thead>
-            <tr class="border-b border-zinc-200 text-zinc-500 text-xs font-bold">
-              <th class="p-3">User</th>
-              <th class="p-3">Task & Reward</th>
-              <th class="p-3">Proof / Note</th>
-              <th class="p-3">Screenshot</th>
-              <th class="p-3 text-right">Action</th>
-            </tr>
-          </thead>
-          <tbody class="divide-y divide-zinc-100">
-      `;
+        if (!subs || subs.length === 0) {
+          container.innerHTML = `<p class="text-zinc-400 text-sm py-3">No pending submissions found. 🎉</p>`;
+          return;
+        }
 
-      subs.forEach(sub => {
-        html += `
-          <tr class="hover:bg-zinc-50">
-            <td class="p-3">
-              <div class="font-bold text-zinc-900">${sub.profiles?.mobile || 'User'}</div>
-              <div class="text-xs text-zinc-400 font-semibold">${sub.profiles?.upi_id || 'No UPI'}</div>
-            </td>
-            <td class="p-3">
-              <div class="font-bold text-zinc-800">${sub.tasks?.title || 'Task'}</div>
-              <span class="inline-block bg-[#EDE9FE] text-[#7357D8] text-xs font-extrabold px-2 py-0.5 rounded">
-                +₹${sub.tasks?.reward_amount || 0}
-              </span>
-            </td>
-            <td class="p-3 text-xs text-zinc-600 max-w-xs">
-              ${sub.proof_text || '<span class="text-zinc-400 italic">No note</span>'}
-            </td>
-            <td class="p-3">
-              <a href="${sub.screenshot_url}" target="_blank" class="inline-flex items-center text-xs font-bold text-[#7357D8] bg-[#F3F0FF] hover:bg-[#EDE9FE] px-2.5 py-1.5 rounded-lg border border-[#DDD6FE]">
-                🔍 View Proof
-              </a>
-            </td>
-            <td class="p-3 text-right space-x-1.5 whitespace-nowrap">
-              <button onclick="approveTask('${sub.id}')" class="bg-[#FFD84D] hover:bg-[#FACC15] text-zinc-900 px-3 py-1.5 rounded-xl text-xs font-bold shadow-sm transition">
-                Approve ⚡
-              </button>
-              <button onclick="rejectTask('${sub.id}')" class="bg-red-50 hover:bg-red-100 text-red-600 px-3 py-1.5 rounded-xl text-xs font-bold transition">
-                Reject ✕
-              </button>
-            </td>
-          </tr>
+        let html = `
+          <table class="w-full text-left border-collapse text-sm">
+            <thead>
+              <tr class="border-b border-zinc-200 text-zinc-500 text-xs font-bold">
+                <th class="p-3">User</th>
+                <th class="p-3">Task & Reward</th>
+                <th class="p-3">Proof / Note</th>
+                <th class="p-3">Screenshot</th>
+                <th class="p-3 text-right">Action</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-zinc-100">
         `;
-      });
 
-      html += `</tbody></table>`;
-      container.innerHTML = html;
+        subs.forEach(sub => {
+          const proofUrl = /^https?:\/\//i.test(sub.screenshot_url || '') ? escapeHtml(sub.screenshot_url) : '#';
+          html += `
+            <tr class="hover:bg-zinc-50">
+              <td class="p-3">
+                <div class="font-bold text-zinc-900">${escapeHtml(sub.profiles?.mobile || 'User')}</div>
+                <div class="text-xs text-zinc-400 font-semibold">${escapeHtml(sub.profiles?.upi_id || 'No UPI')}</div>
+              </td>
+              <td class="p-3">
+                <div class="font-bold text-zinc-800">${escapeHtml(sub.tasks?.title || 'Task')}</div>
+                <span class="inline-block bg-[#EDE9FE] text-[#7357D8] text-xs font-extrabold px-2 py-0.5 rounded">
+                  +₹${escapeHtml(sub.tasks?.reward_amount ?? 0)}
+                </span>
+              </td>
+              <td class="p-3 text-xs text-zinc-600 max-w-xs">
+                ${sub.proof_text ? escapeHtml(sub.proof_text) : '<span class="text-zinc-400 italic">No note</span>'}
+              </td>
+              <td class="p-3">
+                <a href="${proofUrl}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center text-xs font-bold text-[#7357D8] bg-[#F3F0FF] hover:bg-[#EDE9FE] px-2.5 py-1.5 rounded-lg border border-[#DDD6FE]">
+                  🔍 View Proof
+                </a>
+              </td>
+              <td class="p-3 text-right space-x-1.5 whitespace-nowrap">
+                <button onclick="approveTask('${escapeHtml(sub.id)}')" class="bg-[#FFD84D] hover:bg-[#FACC15] text-zinc-900 px-3 py-1.5 rounded-xl text-xs font-bold shadow-sm transition">
+                  Approve ⚡
+                </button>
+                <button onclick="rejectTask('${escapeHtml(sub.id)}')" class="bg-red-50 hover:bg-red-100 text-red-600 px-3 py-1.5 rounded-xl text-xs font-bold transition">
+                  Reject ✕
+                </button>
+              </td>
+            </tr>
+          `;
+        });
+
+        html += `</tbody></table>`;
+        container.innerHTML = html;
+      } catch (err) {
+        console.error(err);
+        container.innerHTML = `<p class="text-red-600 text-sm font-semibold py-3">Error loading submissions: ${escapeHtml(err?.message || String(err))}</p>`;
+      }
     };
 
     window.approveTask = async function(subId) {
@@ -268,53 +312,60 @@
     // 3. LOAD PENDING WITHDRAWALS
     window.loadPendingWithdrawals = async function() {
       const container = document.getElementById('withdrawals-list');
-      const { data: wds, error } = await supabase
-        .from('withdrawals')
-        .select(`
-          id,
-          amount,
-          upi_id,
-          created_at,
-          profiles (mobile)
-        `)
-        .eq('status', 'pending')
-        .order('created_at', { ascending: false });
+      try {
+        const { data: wds, error } = await supabase
+          .from('withdrawals')
+          .select(`
+            id,
+            amount,
+            upi_id,
+            created_at,
+            profiles (mobile)
+          `)
+          .eq('status', 'pending')
+          .order('created_at', { ascending: false });
 
-      if (error || !wds || wds.length === 0) {
-        container.innerHTML = `<p class="text-zinc-400 text-sm py-3">No pending withdrawal requests. 💸</p>`;
-        return;
-      }
+        if (error) throw error;
 
-      let html = `
-        <table class="w-full text-left border-collapse text-sm">
-          <thead>
-            <tr class="border-b border-zinc-200 text-zinc-500 text-xs font-bold">
-              <th class="p-3">User Mobile</th>
-              <th class="p-3">Amount</th>
-              <th class="p-3">UPI ID</th>
-              <th class="p-3 text-right">Action</th>
-            </tr>
-          </thead>
-          <tbody class="divide-y divide-zinc-100">
-      `;
+        if (!wds || wds.length === 0) {
+          container.innerHTML = `<p class="text-zinc-400 text-sm py-3">No pending withdrawal requests. 💸</p>`;
+          return;
+        }
 
-      wds.forEach(w => {
-        html += `
-          <tr class="hover:bg-zinc-50">
-            <td class="p-3 font-bold text-zinc-900">${w.profiles?.mobile || 'User'}</td>
-            <td class="p-3 font-extrabold text-[#7357D8] text-base">₹${w.amount}</td>
-            <td class="p-3 font-mono font-bold text-zinc-700 select-all">${w.upi_id}</td>
-            <td class="p-3 text-right">
-              <button onclick="markWithdrawalPaid('${w.id}')" class="bg-emerald-500 hover:bg-emerald-600 text-white px-3.5 py-1.5 rounded-xl text-xs font-bold shadow-sm transition">
-                ✓ Mark Paid
-              </button>
-            </td>
-          </tr>
+        let html = `
+          <table class="w-full text-left border-collapse text-sm">
+            <thead>
+              <tr class="border-b border-zinc-200 text-zinc-500 text-xs font-bold">
+                <th class="p-3">User Mobile</th>
+                <th class="p-3">Amount</th>
+                <th class="p-3">UPI ID</th>
+                <th class="p-3 text-right">Action</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-zinc-100">
         `;
-      });
 
-      html += `</tbody></table>`;
-      container.innerHTML = html;
+        wds.forEach(w => {
+          html += `
+            <tr class="hover:bg-zinc-50">
+              <td class="p-3 font-bold text-zinc-900">${escapeHtml(w.profiles?.mobile || 'User')}</td>
+              <td class="p-3 font-extrabold text-[#7357D8] text-base">₹${escapeHtml(w.amount ?? 0)}</td>
+              <td class="p-3 font-mono font-bold text-zinc-700 select-all">${escapeHtml(w.upi_id || '')}</td>
+              <td class="p-3 text-right">
+                <button onclick="markWithdrawalPaid('${escapeHtml(w.id)}')" class="bg-emerald-500 hover:bg-emerald-600 text-white px-3.5 py-1.5 rounded-xl text-xs font-bold shadow-sm transition">
+                  ✓ Mark Paid
+                </button>
+              </td>
+            </tr>
+          `;
+        });
+
+        html += `</tbody></table>`;
+        container.innerHTML = html;
+      } catch (err) {
+        console.error(err);
+        container.innerHTML = `<p class="text-red-600 text-sm font-semibold py-3">Error loading withdrawals: ${escapeHtml(err?.message || String(err))}</p>`;
+      }
     };
 
     window.markWithdrawalPaid = async function(wdId) {
